@@ -1,0 +1,1070 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Isometric Moon and Mars Lander</title>
+  <style>
+    :root {
+      --bg-top: #081123;
+      --bg-bottom: #1a2338;
+      --surface: #a8adb5;
+      --hud: #f7fbff;
+      --good: #8ce99a;
+      --warn: #ffd166;
+      --bad: #ff6b6b;
+      --pad: #e3f2a3;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at 20% 10%, #1b2f59, var(--bg-top) 35%, var(--bg-bottom));
+      color: var(--hud);
+      font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+    }
+
+    .game-wrap {
+      width: min(100vw, 980px);
+      height: min(100vh, 720px);
+      padding: 10px;
+      display: grid;
+      grid-template-rows: 1fr auto;
+      gap: 10px;
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      border-radius: 14px;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45);
+      background: transparent;
+      touch-action: none;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 8px;
+    }
+
+    .planet-select {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: rgba(2, 5, 12, 0.76);
+      z-index: 10;
+    }
+
+    .planet-card {
+      width: min(92vw, 520px);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 14px;
+      padding: 18px;
+      background: rgba(9, 15, 27, 0.95);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .planet-title {
+      margin: 0 0 8px;
+      color: #ffffff;
+      font-size: 1.1rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+    }
+
+    .planet-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--hud);
+      padding: 12px 8px;
+      border-radius: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    button:active,
+    button[data-active="1"] {
+      transform: translateY(1px);
+      background: rgba(255, 255, 255, 0.2);
+    }
+
+    @media (max-width: 740px) {
+      .game-wrap {
+        width: 100vw;
+        height: 100vh;
+        padding: 8px;
+      }
+
+      button {
+        padding: 14px 6px;
+      }
+
+      .controls {
+        grid-template-columns: repeat(4, 1fr);
+      }
+
+      .planet-row {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="game-wrap">
+    <canvas id="game" aria-label="2D moon lander game"></canvas>
+    <div class="controls" aria-label="touch controls">
+      <button id="leftBtn">Left</button>
+      <button id="thrustBtn">Thrust</button>
+      <button id="rightBtn">Right</button>
+      <button id="forwardBtn">Forward</button>
+      <button id="backBtn">Back</button>
+      <button id="resetMoonBtn">Reset Moon</button>
+      <button id="resetMarsBtn">Reset Mars</button>
+    </div>
+  </div>
+
+  <div class="planet-select" id="startOverlay" aria-label="planet selection">
+    <div class="planet-card">
+      <p class="planet-title">Choose your landing world</p>
+      <div class="planet-row">
+        <button id="startMoonBtn">Start on Moon</button>
+        <button id="startMarsBtn">Start on Mars</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const leftBtn = document.getElementById("leftBtn");
+    const thrustBtn = document.getElementById("thrustBtn");
+    const rightBtn = document.getElementById("rightBtn");
+    const forwardBtn = document.getElementById("forwardBtn");
+    const backBtn = document.getElementById("backBtn");
+    const resetMoonBtn = document.getElementById("resetMoonBtn");
+    const resetMarsBtn = document.getElementById("resetMarsBtn");
+    const startOverlay = document.getElementById("startOverlay");
+    const startMoonBtn = document.getElementById("startMoonBtn");
+    const startMarsBtn = document.getElementById("startMarsBtn");
+
+    const WORLD = {
+      sizeX: 920,
+      sizeZ: 920,
+      gravity: 34,
+      sideThrust: 34,
+      mainThrust: 58,
+      grid: 19,
+      maxSafeDown: 16,
+      maxSafeSide: 12,
+      maxSafeTilt: 0.25
+    };
+
+    const keys = { left: false, right: false, forward: false, back: false, thrust: false };
+    const stars = [];
+    for (let i = 0; i < 180; i++) {
+      stars.push({ x: Math.random(), y: Math.random() * 0.75, r: Math.random() * 1.8 + 0.3, a: Math.random() * 0.6 + 0.35 });
+    }
+    const dust = [];
+    for (let i = 0; i < 130; i++) {
+      dust.push({ x: Math.random(), y: Math.random(), s: 0.04 + Math.random() * 0.1, r: 0.8 + Math.random() * 2.6, a: 0.08 + Math.random() * 0.2 });
+    }
+
+    let heights = [];
+    let pad = { x0: 0, x1: 0, z0: 0, z1: 0, y: 0 };
+    let craters = [];
+    let planet = "moon";
+    let started = false;
+    let gameOver = false;
+    let success = false;
+    let explosion = null;
+
+    let audioCtx = null;
+    let masterGain = null;
+    let thrustOsc = null;
+    let thrustGain = null;
+
+    const lander = {
+      x: 130,
+      z: 130,
+      y: 230,
+      vx: 0,
+      vz: 0,
+      vy: 0,
+      tiltX: 0,
+      tiltZ: 0,
+      fuel: 340,
+      radius: 13
+    };
+
+    function setPlanetTheme() {
+      if (planet === "mars") {
+        document.body.style.background = "radial-gradient(circle at 22% 10%, #6d2f16, #311409 42%, #120704)";
+      } else {
+        document.body.style.background = "radial-gradient(circle at 20% 10%, #1b2f59, #081123 35%, #1a2338)";
+      }
+    }
+
+    function setPlanet(nextPlanet) {
+      planet = nextPlanet;
+      setPlanetTheme();
+      resetGame();
+    }
+
+    function initAudio() {
+      if (audioCtx) return;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx = new Ctx();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = 0.22;
+      masterGain.connect(audioCtx.destination);
+
+      thrustOsc = audioCtx.createOscillator();
+      thrustOsc.type = "square";
+      thrustOsc.frequency.value = 110;
+      thrustGain = audioCtx.createGain();
+      thrustGain.gain.value = 0.0001;
+      thrustOsc.connect(thrustGain);
+      thrustGain.connect(masterGain);
+      thrustOsc.start();
+    }
+
+    function unlockAudio() {
+      initAudio();
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+    }
+
+    function playTone(freq, duration, volume, slideTo = freq) {
+      if (!audioCtx || !masterGain) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "square";
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(24, slideTo), now + duration);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(volume, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(now);
+      osc.stop(now + duration + 0.03);
+    }
+
+    function playExplosionSound() {
+      if (!audioCtx || !masterGain) return;
+      const now = audioCtx.currentTime;
+      const dur = 0.3;
+      const buffer = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        const t = i / data.length;
+        data[i] = (Math.random() * 2 - 1) * (1 - t) * (1 - t);
+      }
+      const src = audioCtx.createBufferSource();
+      const lp = audioCtx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 880;
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.3, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.buffer = buffer;
+      src.connect(lp);
+      lp.connect(gain);
+      gain.connect(masterGain);
+      src.start(now);
+      playTone(180, 0.09, 0.1, 90);
+      playTone(120, 0.12, 0.08, 55);
+    }
+
+    function playSuccess() {
+      if (!audioCtx) return;
+      playTone(280, 0.08, 0.08, 360);
+      setTimeout(() => playTone(360, 0.08, 0.08, 470), 90);
+      setTimeout(() => playTone(470, 0.12, 0.09, 620), 180);
+    }
+
+    function updateThrustSound() {
+      if (!audioCtx || !thrustOsc || !thrustGain) return;
+      const now = audioCtx.currentTime;
+      const active = keys.thrust && lander.fuel > 0 && !gameOver;
+      thrustGain.gain.setTargetAtTime(active ? 0.075 : 0.0001, now, 0.025);
+      if (active) thrustOsc.frequency.setTargetAtTime(105 + Math.random() * 20, now, 0.03);
+    }
+
+    function resize() {
+      const ratio = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      canvas.width = Math.floor(w * ratio);
+      canvas.height = Math.floor(h * ratio);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    }
+
+    function addMountain(cx, cz, radius, heightBoost) {
+      const n = WORLD.grid;
+      const stepX = WORLD.sizeX / (n - 1);
+      const stepZ = WORLD.sizeZ / (n - 1);
+      for (let z = 0; z < n; z++) {
+        for (let x = 0; x < n; x++) {
+          const wx = x * stepX;
+          const wz = z * stepZ;
+          const dx = wx - cx;
+          const dz = wz - cz;
+          const d = Math.hypot(dx, dz);
+          if (d < radius) {
+            const t = 1 - d / radius;
+            heights[z][x] += heightBoost * t * t;
+          }
+        }
+      }
+    }
+
+    function carveCrater(cx, cz, radius, depth) {
+      const n = WORLD.grid;
+      const stepX = WORLD.sizeX / (n - 1);
+      const stepZ = WORLD.sizeZ / (n - 1);
+      for (let z = 0; z < n; z++) {
+        for (let x = 0; x < n; x++) {
+          const wx = x * stepX;
+          const wz = z * stepZ;
+          const dx = wx - cx;
+          const dz = wz - cz;
+          const d = Math.hypot(dx, dz);
+          if (d < radius) {
+            const t = 1 - d / radius;
+            heights[z][x] -= depth * t * t;
+          }
+        }
+      }
+    }
+
+    function sculptRidge(cx, cz, radiusX, radiusZ, angle, heightBoost) {
+      const n = WORLD.grid;
+      const stepX = WORLD.sizeX / (n - 1);
+      const stepZ = WORLD.sizeZ / (n - 1);
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      for (let z = 0; z < n; z++) {
+        for (let x = 0; x < n; x++) {
+          const wx = x * stepX - cx;
+          const wz = z * stepZ - cz;
+          const rx = wx * ca - wz * sa;
+          const rz = wx * sa + wz * ca;
+          const d = (rx * rx) / (radiusX * radiusX) + (rz * rz) / (radiusZ * radiusZ);
+          if (d < 1) {
+            const t = 1 - d;
+            heights[z][x] += heightBoost * t * t;
+          }
+        }
+      }
+    }
+
+    function carveValley(cx, cz, radiusX, radiusZ, angle, depth) {
+      const n = WORLD.grid;
+      const stepX = WORLD.sizeX / (n - 1);
+      const stepZ = WORLD.sizeZ / (n - 1);
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      for (let z = 0; z < n; z++) {
+        for (let x = 0; x < n; x++) {
+          const wx = x * stepX - cx;
+          const wz = z * stepZ - cz;
+          const rx = wx * ca - wz * sa;
+          const rz = wx * sa + wz * ca;
+          const d = (rx * rx) / (radiusX * radiusX) + (rz * rz) / (radiusZ * radiusZ);
+          if (d < 1) {
+            const t = 1 - d;
+            heights[z][x] -= depth * t * t;
+          }
+        }
+      }
+    }
+
+    function makeHeights() {
+      heights = [];
+      craters = [];
+      const n = WORLD.grid;
+      for (let z = 0; z < n; z++) {
+        const row = [];
+        for (let x = 0; x < n; x++) {
+          const nx = x / (n - 1);
+          const nz = z / (n - 1);
+          if (planet === "mars") {
+            const canyonAxis = 0.48 + Math.sin(nz * 4.2) * 0.14;
+            const canyon = -30 * Math.exp(-Math.pow(nx - canyonAxis, 2) / 0.01);
+            const ridges = Math.sin(nx * 8.5) * 8 + Math.cos(nz * 7.2) * 9;
+            const longWaves = Math.sin((nx + nz) * 5.1) * 6;
+            const noise = (Math.random() - 0.5) * 5;
+            row.push(58 + canyon + ridges + longWaves + noise);
+          } else {
+            const ridge = Math.sin(nx * 6.2) * 16 + Math.cos(nz * 5.1) * 12;
+            const noise = (Math.random() - 0.5) * 12;
+            row.push(44 + ridge + noise);
+          }
+        }
+        heights.push(row);
+      }
+
+      if (planet === "moon") {
+        for (let i = 0; i < 6; i++) {
+          addMountain(
+            100 + Math.random() * (WORLD.sizeX - 200),
+            100 + Math.random() * (WORLD.sizeZ - 200),
+            80 + Math.random() * 150,
+            12 + Math.random() * 24
+          );
+        }
+        for (let i = 0; i < 9; i++) {
+          const c = {
+            x: 90 + Math.random() * (WORLD.sizeX - 180),
+            z: 90 + Math.random() * (WORLD.sizeZ - 180),
+            r: 38 + Math.random() * 58,
+            d: 8 + Math.random() * 14
+          };
+          craters.push(c);
+          carveCrater(c.x, c.z, c.r, c.d);
+        }
+      } else {
+        for (let i = 0; i < 9; i++) {
+          sculptRidge(
+            110 + Math.random() * (WORLD.sizeX - 220),
+            110 + Math.random() * (WORLD.sizeZ - 220),
+            120 + Math.random() * 220,
+            40 + Math.random() * 80,
+            Math.random() * Math.PI,
+            14 + Math.random() * 22
+          );
+        }
+        for (let i = 0; i < 6; i++) {
+          addMountain(
+            110 + Math.random() * (WORLD.sizeX - 220),
+            110 + Math.random() * (WORLD.sizeZ - 220),
+            85 + Math.random() * 160,
+            12 + Math.random() * 24
+          );
+        }
+        for (let i = 0; i < 4; i++) {
+          carveValley(
+            140 + Math.random() * (WORLD.sizeX - 280),
+            140 + Math.random() * (WORLD.sizeZ - 280),
+            170 + Math.random() * 220,
+            46 + Math.random() * 72,
+            Math.random() * Math.PI,
+            16 + Math.random() * 18
+          );
+        }
+      }
+
+      const px = 4 + Math.floor(Math.random() * (n - 8));
+      const pz = 4 + Math.floor(Math.random() * (n - 8));
+      const py = (heights[pz][px] + heights[pz][px + 1] + heights[pz + 1][px] + heights[pz + 1][px + 1]) * 0.25;
+      heights[pz][px] = py;
+      heights[pz][px + 1] = py;
+      heights[pz + 1][px] = py;
+      heights[pz + 1][px + 1] = py;
+
+      const stepX = WORLD.sizeX / (n - 1);
+      const stepZ = WORLD.sizeZ / (n - 1);
+      pad = {
+        x0: px * stepX + 10,
+        x1: (px + 1) * stepX - 10,
+        z0: pz * stepZ + 10,
+        z1: (pz + 1) * stepZ - 10,
+        y: py
+      };
+    }
+
+    function getHeight(x, z) {
+      x = Math.max(0, Math.min(WORLD.sizeX, x));
+      z = Math.max(0, Math.min(WORLD.sizeZ, z));
+      const n = WORLD.grid;
+      const gx = (x / WORLD.sizeX) * (n - 1);
+      const gz = (z / WORLD.sizeZ) * (n - 1);
+      const x0 = Math.floor(gx);
+      const z0 = Math.floor(gz);
+      const x1 = Math.min(n - 1, x0 + 1);
+      const z1 = Math.min(n - 1, z0 + 1);
+      const tx = gx - x0;
+      const tz = gz - z0;
+      const h00 = heights[z0][x0];
+      const h10 = heights[z0][x1];
+      const h01 = heights[z1][x0];
+      const h11 = heights[z1][x1];
+      const hx0 = h00 + (h10 - h00) * tx;
+      const hx1 = h01 + (h11 - h01) * tx;
+      return hx0 + (hx1 - hx0) * tz;
+    }
+
+    function onPad(x, z) {
+      return x >= pad.x0 && x <= pad.x1 && z >= pad.z0 && z <= pad.z1;
+    }
+
+    function resetGame() {
+      makeHeights();
+      lander.x = WORLD.sizeX * 0.5 + (Math.random() - 0.5) * 24;
+      lander.z = WORLD.sizeZ * 0.5 + (Math.random() - 0.5) * 24;
+      lander.y = 260;
+      lander.vx = 0;
+      lander.vz = 0;
+      lander.vy = 0;
+      lander.tiltX = 0;
+      lander.tiltZ = 0;
+      lander.fuel = 340;
+      explosion = null;
+      gameOver = false;
+      success = false;
+    }
+
+    function spawnExplosion(x, y, z) {
+      const particles = [];
+      for (let i = 0; i < 34; i++) {
+        const yaw = Math.random() * Math.PI * 2;
+        const speed = 60 + Math.random() * 170;
+        particles.push({
+          x,
+          y,
+          z,
+          vx: Math.cos(yaw) * speed,
+          vz: Math.sin(yaw) * speed,
+          vy: 70 + Math.random() * 170,
+          age: 0,
+          life: 0.5 + Math.random() * 0.55,
+          r: 2 + Math.random() * 4,
+          color: i % 3 === 0 ? "#ffd166" : i % 3 === 1 ? "#ff7b00" : "#ff3b3b"
+        });
+      }
+      explosion = { particles, age: 0, duration: 1.15 };
+    }
+
+    function updateExplosion(dt) {
+      if (!explosion) return;
+      explosion.age += dt;
+      for (const p of explosion.particles) {
+        p.age += dt;
+        p.vy -= 240 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+      }
+      if (explosion.age > explosion.duration) explosion = null;
+    }
+
+    function update(dt) {
+      if (!started) return;
+      if (gameOver) return;
+      const gravity = planet === "moon" ? 14 : 28;
+      const lateralDrag = planet === "moon" ? Math.pow(0.45, dt) : Math.pow(0.27, dt);
+      let ax = 0;
+      let az = 0;
+      let ay = -gravity;
+
+      const canBurn = lander.fuel > 0;
+      if (canBurn && keys.thrust) {
+        ay += WORLD.mainThrust;
+        lander.fuel = Math.max(0, lander.fuel - 10 * dt);
+      }
+      if (canBurn && keys.left) {
+        ax -= WORLD.sideThrust;
+        lander.fuel = Math.max(0, lander.fuel - 6 * dt);
+      }
+      if (canBurn && keys.right) {
+        ax += WORLD.sideThrust;
+        lander.fuel = Math.max(0, lander.fuel - 6 * dt);
+      }
+      if (canBurn && keys.forward) {
+        az -= WORLD.sideThrust;
+        lander.fuel = Math.max(0, lander.fuel - 6 * dt);
+      }
+      if (canBurn && keys.back) {
+        az += WORLD.sideThrust;
+        lander.fuel = Math.max(0, lander.fuel - 6 * dt);
+      }
+
+      const targetTiltX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+      const targetTiltZ = (keys.back ? 1 : 0) - (keys.forward ? 1 : 0);
+      lander.tiltX += (targetTiltX * 0.35 - lander.tiltX) * Math.min(1, dt * 6.5);
+      lander.tiltZ += (targetTiltZ * 0.35 - lander.tiltZ) * Math.min(1, dt * 6.5);
+
+      lander.vx += ax * dt;
+      lander.vz += az * dt;
+      lander.vy += ay * dt;
+
+      lander.vx *= lateralDrag;
+      lander.vz *= lateralDrag;
+
+      lander.x += lander.vx * dt;
+      lander.z += lander.vz * dt;
+      lander.y += lander.vy * dt;
+
+      lander.x = Math.max(lander.radius, Math.min(WORLD.sizeX - lander.radius, lander.x));
+      lander.z = Math.max(lander.radius, Math.min(WORLD.sizeZ - lander.radius, lander.z));
+
+      const ground = getHeight(lander.x, lander.z);
+      if (lander.y <= ground + lander.radius) {
+        lander.y = ground + lander.radius;
+        const sideSpeed = Math.hypot(lander.vx, lander.vz);
+        const safe = onPad(lander.x, lander.z) && -lander.vy <= WORLD.maxSafeDown && sideSpeed <= WORLD.maxSafeSide && Math.abs(lander.tiltX) <= WORLD.maxSafeTilt && Math.abs(lander.tiltZ) <= WORLD.maxSafeTilt;
+        lander.vx = 0;
+        lander.vz = 0;
+        lander.vy = 0;
+        gameOver = true;
+        success = safe;
+        if (safe) {
+          playSuccess();
+        } else {
+          playExplosionSound();
+          spawnExplosion(lander.x, ground + 8, lander.z);
+        }
+      }
+    }
+
+    function projectionInfo(w, h) {
+      const unit = Math.min(w / 1700, h / 1050);
+      return {
+        unit,
+        cx: w * 0.5,
+        cy: h * 0.2,
+        c30: 0.8660254,
+        s30: 0.5
+      };
+    }
+
+    function project(x, y, z, p) {
+      const sx = (x - z) * p.c30 * p.unit;
+      const sy = (x + z) * p.s30 * p.unit - y * p.unit;
+      return { x: p.cx + sx, y: p.cy + sy };
+    }
+
+    function drawSky(w, h) {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      if (planet === "mars") {
+        grad.addColorStop(0, "#8b3b1a");
+        grad.addColorStop(0.5, "#5a2612");
+        grad.addColorStop(1, "#2a130b");
+      } else {
+        grad.addColorStop(0, "#152a4f");
+        grad.addColorStop(0.55, "#0a1428");
+        grad.addColorStop(1, "#060a14");
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      for (const s of stars) {
+        const alpha = planet === "mars" ? s.a * 0.25 : s.a;
+        ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+        ctx.beginPath();
+        ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (planet === "mars") {
+        const t = performance.now() * 0.00003;
+        ctx.fillStyle = "rgba(245, 160, 120, 0.1)";
+        for (let i = 0; i < 4; i++) {
+          const y = h * (0.22 + i * 0.15 + Math.sin(t * 60 + i) * 0.01);
+          ctx.fillRect(0, y, w, h * 0.09);
+        }
+        for (const d of dust) {
+          const dx = ((d.x + t * d.s * 25) % 1) * w;
+          const dy = ((d.y + t * d.s * 4) % 1) * h;
+          ctx.fillStyle = `rgba(255, 190, 150, ${d.a})`;
+          ctx.beginPath();
+          ctx.arc(dx, dy, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = "rgba(220, 210, 194, 0.8)";
+        ctx.beginPath();
+        ctx.arc(w * 0.18, h * 0.14, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(200, 195, 190, 0.65)";
+        ctx.beginPath();
+        ctx.arc(w * 0.32, h * 0.19, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawTerrain(p) {
+      const n = WORLD.grid;
+      const stepX = WORLD.sizeX / (n - 1);
+      const stepZ = WORLD.sizeZ / (n - 1);
+
+      for (let s = 0; s <= (n - 2) * 2; s++) {
+        for (let gx = 0; gx <= n - 2; gx++) {
+          const gz = s - gx;
+          if (gz < 0 || gz > n - 2) continue;
+
+          const x0 = gx * stepX;
+          const x1 = (gx + 1) * stepX;
+          const z0 = gz * stepZ;
+          const z1 = (gz + 1) * stepZ;
+
+          const h00 = heights[gz][gx];
+          const h10 = heights[gz][gx + 1];
+          const h01 = heights[gz + 1][gx];
+          const h11 = heights[gz + 1][gx + 1];
+
+          const p00 = project(x0, h00, z0, p);
+          const p10 = project(x1, h10, z0, p);
+          const p11 = project(x1, h11, z1, p);
+          const p01 = project(x0, h01, z1, p);
+
+          const avg = (h00 + h10 + h01 + h11) * 0.25;
+          const tint = Math.max(0, Math.min(36, Math.floor(avg - 28)));
+          const checker = (gx + gz) % 2 === 0 ? 10 : -6;
+          const c = planet === "mars" ? 126 + checker + Math.floor(tint * 0.7) : 118 + checker + tint;
+
+          ctx.beginPath();
+          ctx.moveTo(p00.x, p00.y);
+          ctx.lineTo(p10.x, p10.y);
+          ctx.lineTo(p11.x, p11.y);
+          ctx.lineTo(p01.x, p01.y);
+          ctx.closePath();
+          ctx.fillStyle = planet === "mars" ? `rgb(${c + 24}, ${c - 18}, ${c - 46})` : `rgb(${c - 12}, ${c - 7}, ${c})`;
+          ctx.fill();
+          ctx.strokeStyle = planet === "mars" ? "rgba(255,210,180,0.16)" : "rgba(214,223,233,0.18)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+
+      if (planet === "moon") {
+        for (const crater of craters) {
+          const center = project(crater.x, getHeight(crater.x, crater.z) + 0.8, crater.z, p);
+          const edge = project(crater.x + crater.r, getHeight(crater.x + crater.r, crater.z) + 0.8, crater.z, p);
+          const rx = Math.max(8, Math.abs(edge.x - center.x));
+          const rzP = project(crater.x, getHeight(crater.x, crater.z + crater.r) + 0.8, crater.z + crater.r, p);
+          const ry = Math.max(5, Math.abs(rzP.y - center.y));
+
+          ctx.strokeStyle = "rgba(240,245,255,0.2)";
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = "rgba(40,48,66,0.26)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(center.x, center.y + 1.5, rx * 0.55, ry * 0.55, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      const a = project(pad.x0, pad.y + 1, pad.z0, p);
+      const b = project(pad.x1, pad.y + 1, pad.z0, p);
+      const c = project(pad.x1, pad.y + 1, pad.z1, p);
+      const d = project(pad.x0, pad.y + 1, pad.z1, p);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineTo(c.x, c.y);
+      ctx.lineTo(d.x, d.y);
+      ctx.closePath();
+      ctx.fillStyle = planet === "mars" ? "rgba(244,224,150,0.96)" : "rgba(228,246,176,0.96)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    function drawLander(p) {
+      const ground = getHeight(lander.x, lander.z);
+      const alt = Math.max(0, lander.y - ground);
+      const shadow = project(lander.x, ground + 1, lander.z, p);
+      const body = project(lander.x, lander.y, lander.z, p);
+
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.beginPath();
+      ctx.ellipse(shadow.x, shadow.y, 12 + alt * 0.03, 7 + alt * 0.02, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const nose = project(lander.x, lander.y + 28, lander.z, p);
+      const topRingF = project(lander.x, lander.y + 16, lander.z - 6, p);
+      const topRingB = project(lander.x, lander.y + 16, lander.z + 6, p);
+      const topRingL = project(lander.x - 6, lander.y + 16, lander.z, p);
+      const topRingR = project(lander.x + 6, lander.y + 16, lander.z, p);
+      const botRingF = project(lander.x, lander.y - 16, lander.z - 8, p);
+      const botRingB = project(lander.x, lander.y - 16, lander.z + 8, p);
+      const botRingL = project(lander.x - 8, lander.y - 16, lander.z, p);
+      const botRingR = project(lander.x + 8, lander.y - 16, lander.z, p);
+
+      ctx.fillStyle = "#d8dee6";
+      ctx.strokeStyle = "#1e2f45";
+      ctx.lineWidth = 1.7;
+
+      ctx.beginPath();
+      ctx.moveTo(nose.x, nose.y);
+      ctx.lineTo(topRingR.x, topRingR.y);
+      ctx.lineTo(botRingR.x, botRingR.y);
+      ctx.lineTo(botRingB.x, botRingB.y);
+      ctx.lineTo(botRingL.x, botRingL.y);
+      ctx.lineTo(topRingL.x, topRingL.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(70,95,120,0.9)";
+      ctx.beginPath();
+      ctx.moveTo(topRingF.x, topRingF.y);
+      ctx.lineTo(botRingF.x, botRingF.y);
+      ctx.moveTo(topRingB.x, topRingB.y);
+      ctx.lineTo(botRingB.x, botRingB.y);
+      ctx.stroke();
+
+      const fin1a = project(lander.x - 7, lander.y - 12, lander.z - 6, p);
+      const fin1b = project(lander.x - 18, lander.y - 20, lander.z - 10, p);
+      const fin1c = project(lander.x - 6, lander.y - 22, lander.z - 4, p);
+      const fin2a = project(lander.x + 7, lander.y - 12, lander.z + 6, p);
+      const fin2b = project(lander.x + 18, lander.y - 20, lander.z + 10, p);
+      const fin2c = project(lander.x + 6, lander.y - 22, lander.z + 4, p);
+      ctx.fillStyle = "#aeb9c7";
+      ctx.beginPath();
+      ctx.moveTo(fin1a.x, fin1a.y);
+      ctx.lineTo(fin1b.x, fin1b.y);
+      ctx.lineTo(fin1c.x, fin1c.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(fin2a.x, fin2a.y);
+      ctx.lineTo(fin2b.x, fin2b.y);
+      ctx.lineTo(fin2c.x, fin2c.y);
+      ctx.closePath();
+      ctx.fill();
+
+      const tailL = project(lander.x - 3, lander.y - 18, lander.z, p);
+      const tailR = project(lander.x + 3, lander.y - 18, lander.z, p);
+
+      if (keys.thrust && lander.fuel > 0 && !gameOver) {
+        const flameTip = project(lander.x, lander.y - 44 - Math.random() * 14, lander.z, p);
+        ctx.fillStyle = "#ffb703";
+        ctx.beginPath();
+        ctx.moveTo(tailL.x, tailL.y);
+        ctx.lineTo(flameTip.x, flameTip.y);
+        ctx.lineTo(tailR.x, tailR.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if ((keys.left || keys.right || keys.forward || keys.back) && lander.fuel > 0 && !gameOver) {
+        const puff = project(lander.x + Math.random() * 4 - 2, lander.y + Math.random() * 4 - 2, lander.z + Math.random() * 4 - 2, p);
+        ctx.fillStyle = "rgba(255,225,140,0.7)";
+        ctx.beginPath();
+        ctx.arc(puff.x, puff.y, 2 + Math.random() * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "#dce8f7";
+      ctx.font = "700 13px 'Trebuchet MS', sans-serif";
+      ctx.fillText(`ALT ${alt.toFixed(0)}m`, body.x - 28, body.y - 18);
+    }
+
+    function drawExplosion(p) {
+      if (!explosion) return;
+      for (const part of explosion.particles) {
+        const t = Math.max(0, 1 - part.age / part.life);
+        if (t <= 0) continue;
+        const sp = project(part.x, part.y, part.z, p);
+        ctx.globalAlpha = t;
+        ctx.fillStyle = part.color;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, part.r * (0.6 + t), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawHud(w, h) {
+      const sideSpeed = Math.hypot(lander.vx, lander.vz);
+      const downSpeed = Math.max(0, -lander.vy);
+      const fuelColor = lander.fuel > 120 ? "#8ce99a" : lander.fuel > 50 ? "#ffd166" : "#ff6b6b";
+
+      ctx.fillStyle = "rgba(4,8,18,0.9)";
+      ctx.fillRect(12, 12, 352, 136);
+      ctx.strokeStyle = "rgba(255,255,255,0.75)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(12, 12, 352, 136);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "700 17px 'Trebuchet MS', sans-serif";
+      ctx.fillText(`Down: ${downSpeed.toFixed(1)} m/s`, 24, 41);
+      ctx.fillText(`Side: ${sideSpeed.toFixed(1)} m/s`, 24, 64);
+      ctx.fillText(`TiltX: ${(lander.tiltX * 57.3).toFixed(1)} deg`, 24, 87);
+      ctx.fillText(`TiltZ: ${(lander.tiltZ * 57.3).toFixed(1)} deg`, 24, 110);
+      ctx.fillStyle = fuelColor;
+      ctx.fillText(`Fuel: ${lander.fuel.toFixed(0)}%`, 24, 133);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(`World: ${planet === "mars" ? "Mars" : "Moon"}`, 190, 133);
+
+      const width = 366;
+      const x = w - width - 14;
+      ctx.fillStyle = "rgba(4,8,18,0.86)";
+      ctx.fillRect(x, 12, width, 56);
+      ctx.strokeStyle = "rgba(255,255,255,0.65)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, 12, width, 56);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "700 14px 'Trebuchet MS', sans-serif";
+      ctx.fillText("A/D or <- -> : strafe  |  W/S : forward/back", x + 12, 34);
+      ctx.fillText("UP/SPACE : thrust  |  R reset / M moon / N mars", x + 12, 56);
+
+      if (gameOver) {
+        ctx.fillStyle = "rgba(0,0,0,0.46)";
+        ctx.fillRect(0, 0, w, h);
+        ctx.textAlign = "center";
+        ctx.fillStyle = success ? "#caffd0" : "#ffd0d0";
+        ctx.font = "700 44px 'Trebuchet MS', sans-serif";
+        ctx.fillText(success ? "Landing Confirmed" : "Crash", w * 0.5, h * 0.5 - 24);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "700 20px 'Trebuchet MS', sans-serif";
+        ctx.fillText(success ? "Soft touchdown inside the pad." : "Too fast or unstable for landing.", w * 0.5, h * 0.5 + 10);
+        ctx.fillText("Press R or Reset to fly again", w * 0.5, h * 0.5 + 42);
+        ctx.textAlign = "start";
+      }
+    }
+
+    function setButtonState(button, active) {
+      button.dataset.active = active ? "1" : "0";
+    }
+
+    function bindHold(button, keyName) {
+      const down = (e) => {
+        e.preventDefault();
+        unlockAudio();
+        keys[keyName] = true;
+        setButtonState(button, true);
+      };
+      const up = (e) => {
+        e.preventDefault();
+        keys[keyName] = false;
+        setButtonState(button, false);
+      };
+      button.addEventListener("pointerdown", down);
+      button.addEventListener("pointerup", up);
+      button.addEventListener("pointercancel", up);
+      button.addEventListener("pointerleave", up);
+    }
+
+    bindHold(leftBtn, "left");
+    bindHold(thrustBtn, "thrust");
+    bindHold(rightBtn, "right");
+    bindHold(forwardBtn, "forward");
+    bindHold(backBtn, "back");
+    resetMoonBtn.addEventListener("click", () => {
+      unlockAudio();
+      setPlanet("moon");
+      started = true;
+      startOverlay.style.display = "none";
+    });
+    resetMarsBtn.addEventListener("click", () => {
+      unlockAudio();
+      setPlanet("mars");
+      started = true;
+      startOverlay.style.display = "none";
+    });
+    startMoonBtn.addEventListener("click", () => {
+      unlockAudio();
+      started = true;
+      startOverlay.style.display = "none";
+      setPlanet("moon");
+    });
+    startMarsBtn.addEventListener("click", () => {
+      unlockAudio();
+      started = true;
+      startOverlay.style.display = "none";
+      setPlanet("mars");
+    });
+
+    const keyMap = {
+      ArrowLeft: "left",
+      KeyA: "left",
+      ArrowRight: "right",
+      KeyD: "right",
+      KeyW: "forward",
+      ArrowDown: "back",
+      KeyS: "back",
+      ArrowUp: "thrust",
+      Space: "thrust"
+    };
+
+    window.addEventListener("keydown", (e) => {
+      unlockAudio();
+      if (!started && (e.code === "KeyM" || e.code === "KeyN" || e.code === "KeyR")) {
+        started = true;
+        startOverlay.style.display = "none";
+      }
+      if (e.code === "KeyR") {
+        resetGame();
+        return;
+      }
+      if (e.code === "KeyM") {
+        setPlanet("moon");
+        return;
+      }
+      if (e.code === "KeyN") {
+        setPlanet("mars");
+        return;
+      }
+      const k = keyMap[e.code];
+      if (k) {
+        keys[k] = true;
+        e.preventDefault();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      const k = keyMap[e.code];
+      if (k) {
+        keys[k] = false;
+        e.preventDefault();
+      }
+    });
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.033, (now - last) / 1000);
+      last = now;
+
+      resize();
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const p = projectionInfo(w, h);
+
+      update(dt);
+      updateExplosion(dt);
+      updateThrustSound();
+
+      ctx.clearRect(0, 0, w, h);
+      drawSky(w, h);
+      drawTerrain(p);
+      drawLander(p);
+      drawExplosion(p);
+      drawHud(w, h);
+
+      requestAnimationFrame(loop);
+    }
+
+    setPlanetTheme();
+    resetGame();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
