@@ -60,3 +60,9 @@ Key user prompts that shaped the final version:
 ## Run
 
 Open `moon_lander.html` directly in your browser.
+
+## GitHub Pages
+
+After GitHub Actions finishes deployment, the live game is available at:
+
+`https://aatabarezz.github.io/isometric-moon-mars-lander/`
